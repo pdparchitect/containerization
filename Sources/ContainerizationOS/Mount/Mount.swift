@@ -66,9 +66,9 @@ extension Mount {
         let clear: Bool
         let flag: Flag
 
-        public init(_ clear: Bool, _ flag: Flag) {
+        public init<F: BinaryInteger>(_ clear: Bool, _ flag: F) {
             self.clear = clear
-            self.flag = flag
+            self.flag = Flag(flag)
         }
     }
 
