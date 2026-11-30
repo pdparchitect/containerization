@@ -649,6 +649,9 @@ extension Application {
             var interfaces: [any Interface] = []
             var dnsConfig: DNS? = nil
             var hostsConfig: Hosts? = nil
+            // Owns the containers' TAP devices: it must outlive the VM, or
+            // the TAP is gone by the time cloud-hypervisor opens it by name.
+            var network: LinuxBridgedNetwork? = nil
 
             if !noNetwork {
                 let subnetCIDR = try CIDRv4(subnet)
@@ -665,13 +668,13 @@ extension Application {
                 )
                 try mgr.create()
 
-                var network = try LinuxBridgedNetwork(
+                network = try LinuxBridgedNetwork(
                     subnet: subnetCIDR,
                     gateway: gw,
                     bridge: bridge,
                     mtu: 1500
                 )
-                if let iface = try network.createInterface(id) {
+                if let iface = try network?.createInterface(id) {
                     interfaces.append(iface)
 
                     var h = Hosts.default
@@ -773,6 +776,7 @@ extension Application {
                 try await container.stop()
                 return result
             }
+            withExtendedLifetime(network) {}
 
             if exit.exitCode != 0 {
                 throw ExitCode(exit.exitCode)

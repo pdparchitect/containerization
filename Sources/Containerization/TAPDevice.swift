@@ -33,12 +33,15 @@ let osClose = Glibc.close
 /// A Linux TAP network device whose kernel interface lives only as long as
 /// this `TAPDevice` instance. Created via `/dev/net/tun` + `ioctl(TUNSETIFF)`,
 /// optionally enslaved to a pre-existing bridge, with MTU/MAC/UP applied via
-/// netlink. The fd is held internally; closing it (explicitly or via deinit)
-/// removes the interface from the kernel.
+/// netlink. `close()` (explicitly or via deinit) removes the interface from
+/// the kernel.
 ///
-/// `TUNSETPERSIST` is never called, so process death also cleans up the
-/// device automatically. Cloud-hypervisor opens the same TAP **by name**;
-/// the held fd keeps the interface alive across CH's open/close cycle.
+/// Cloud-hypervisor opens the same TAP **by name**, and a single-queue TAP
+/// takes one attached fd at a time: while another is held, its open fails
+/// with EBUSY. So once set up the TAP is made persistent (`TUNSETPERSIST`)
+/// and its fd closed, which keeps the interface across CH's open/close cycle.
+/// A persistent TAP outlives its process; a process that died without
+/// closing it leaves the interface for `TAPDevice.remove(name:)`.
 ///
 /// Requires `CAP_NET_ADMIN`.
 public final class TAPDevice: Sendable {
@@ -53,7 +56,7 @@ public final class TAPDevice: Sendable {
     /// Not read back from the kernel.
     public let macAddress: MACAddress?
 
-    private let _fd: Mutex<Int32?>
+    private let _open: Mutex<Bool>
 
     /// Create a TAP device.
     ///
@@ -130,22 +133,40 @@ public final class TAPDevice: Sendable {
             )
         }
 
-        // 4. Success — store and clear cleanup.
+        // 4. Keep the interface once this fd closes, and let go of it, so
+        //    cloud-hypervisor can attach to it by name.
+        let persisted = cz_tap_set_persist(fd, 1)
+        guard persisted == 0 else {
+            throw ContainerizationError(
+                .internalError,
+                message: "TUNSETPERSIST failed for \(resolvedName): errno=\(-persisted)"
+            )
+        }
+        fdToClean = nil
+        _ = osClose(fd)
+
+        // 5. Success.
         self.name = resolvedName
         self.mtu = mtu
         self.macAddress = macAddress
-        self._fd = Mutex(fd)
-        fdToClean = nil
+        self._open = Mutex(true)
     }
 
-    /// Close the held fd, removing the interface from the kernel. Idempotent.
+    /// Remove the interface from the kernel. Idempotent.
     public func close() {
-        _fd.withLock { fd in
-            if let f = fd {
-                _ = osClose(f)
-                fd = nil
+        _open.withLock { open in
+            if open {
+                _ = Self.remove(name: name)
+                open = false
             }
         }
+    }
+
+    /// Remove the persistent TAP `name`, as one left by a process that died
+    /// without closing its `TAPDevice`. Returns 0 or -errno.
+    @discardableResult
+    public static func remove(name: String) -> Int32 {
+        name.withCString { cz_tap_remove($0) }
     }
 
     deinit {

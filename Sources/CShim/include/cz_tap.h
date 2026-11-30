@@ -36,4 +36,20 @@
  */
 int cz_tap_create(const char *requested_name, char *out_name, size_t out_name_len);
 
+/*
+ * ioctl(TUNSETPERSIST) on a TAP fd from cz_tap_create: a persistent TAP stays
+ * after its last fd closes, so another process can attach to it by name.
+ *
+ * Returns 0 on success, -errno on failure. Linux-only.
+ */
+int cz_tap_set_persist(int fd, int persist);
+
+/*
+ * Attach to the persistent TAP `name`, clear its persistence and let go, so
+ * the kernel removes it once no other process holds it.
+ *
+ * Returns 0 on success, -errno on failure. Linux-only.
+ */
+int cz_tap_remove(const char *name);
+
 #endif /* __CZ_TAP_H */

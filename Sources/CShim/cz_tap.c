@@ -38,6 +38,10 @@
 #ifndef TUNSETIFF
 #define TUNSETIFF 0x400454CAu
 #endif
+/* TUNSETPERSIST = _IOW('T', 203, int) */
+#ifndef TUNSETPERSIST
+#define TUNSETPERSIST 0x400454CBu
+#endif
 #ifndef IFF_TAP
 #define IFF_TAP 0x0002
 #endif
@@ -73,6 +77,33 @@ int cz_tap_create(const char *requested_name, char *out_name, size_t out_name_le
     memset(out_name, 0, out_name_len);
     strncpy(out_name, ifr.ifr_name, IFNAMSIZ - 1);
     return fd;
+}
+
+int cz_tap_set_persist(int fd, int persist) {
+    if (ioctl(fd, TUNSETPERSIST, persist) < 0) {
+        return -errno;
+    }
+    return 0;
+}
+
+int cz_tap_remove(const char *name) {
+    if (name == NULL || name[0] == '\0' || strlen(name) >= IFNAMSIZ) {
+        return -EINVAL;
+    }
+    int fd = open("/dev/net/tun", O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        return -errno;
+    }
+    struct ifreq ifr;
+    memset(&ifr, 0, sizeof(ifr));
+    ifr.ifr_flags = IFF_TAP | IFF_NO_PI;
+    strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+    int result = 0;
+    if (ioctl(fd, TUNSETIFF, &ifr) < 0 || ioctl(fd, TUNSETPERSIST, 0) < 0) {
+        result = -errno;
+    }
+    close(fd);
+    return result;
 }
 
 #endif /* __linux__ */
